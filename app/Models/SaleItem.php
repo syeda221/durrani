@@ -36,6 +36,16 @@ class SaleItem extends Model
         return $this->belongsTo(Warehouse::class);
     }
 
+    public function vendor()
+    {
+        return $this->belongsTo(Vendor::class, 'vendor_id');
+    }
+
+    public function truckItem()
+    {
+        return $this->belongsTo(TruckConsignmentItem::class, 'truck_consignment_item_id');
+    }
+
     public function getRemainingQtyAttribute()
     {
         return max(0, $this->total_pieces - $this->delivered_qty);

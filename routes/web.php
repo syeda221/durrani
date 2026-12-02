@@ -359,6 +359,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/create', [TruckPurchaseController::class, 'create'])->name('create');
         Route::post('/store', [TruckPurchaseController::class, 'store'])->name('store');
         Route::get('/{id}', [TruckPurchaseController::class, 'show'])->name('show');
+        Route::get('/{id}/edit', [TruckPurchaseController::class, 'edit'])->name('edit');
+        Route::put('/{id}', [TruckPurchaseController::class, 'update'])->name('update');
         Route::get('/{id}/sale', [TruckPurchaseController::class, 'createSale'])->name('sale.create');
         Route::post('/{id}/sale', [TruckPurchaseController::class, 'storeSale'])->name('sale.store');
         Route::post('/{id}/unload', [TruckPurchaseController::class, 'unloadToWarehouse'])->name('unload');

@@ -188,6 +188,10 @@
                     <i class="fas fa-arrow-left me-1"></i> Back to List
                 </a>
 
+                <a href="{{ route('truck-purchase.edit', $consignment->id) }}" class="btn btn-outline-warning btn-sm px-3 fw-bold">
+                    <i class="fas fa-edit me-1"></i> Edit Truck
+                </a>
+
                 @if($consignment->status === 'in_transit')
                     {{-- DIRECT SALE BUTTON --}}
                     @if($remainingTotal > 0)
@@ -465,111 +469,315 @@
                             <i class="fas fa-chart-line text-success"></i>
                             Truck Profit & Loss Breakdown (ٹرک کا نفع و نقصان)
                         </h6>
-                        <small class="text-muted">Item-by-item analysis: Purchase Cost, Sold Revenue, Realized Profit, and Remaining Stock Asset.</small>
+                        <small class="text-muted">Direct audit: kis vendor se kis rate par khareeda, kis customer ko kitne mein becha, aur kitna profit mila.</small>
                     </div>
-                    <span class="badge {{ $truckProfit >= 0 ? 'bg-success' : 'bg-danger' }} fs-6 px-3 py-2 font-monospace">
-                        Net Route Profit: {{ $truckProfit >= 0 ? '+' : '' }} Rs. {{ number_format($truckProfit, 2) }}
-                    </span>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        {{-- DUAL VIEW SWITCHER --}}
+                        <div class="btn-group btn-group-sm p-1 bg-light rounded-pill border shadow-sm" role="group">
+                            <button type="button" class="btn btn-sm rounded-pill active fw-bold px-3 btnProfitView" data-view="customer" id="btnViewCust">
+                                <i class="fas fa-users me-1 text-primary"></i> 👥 By Customer (کسٹمر وار منافع)
+                            </button>
+                            <button type="button" class="btn btn-sm rounded-pill fw-bold px-3 btnProfitView text-secondary" data-view="product" id="btnViewProd">
+                                <i class="fas fa-boxes me-1"></i> 📦 By Product & Vendor
+                            </button>
+                        </div>
+                        <span class="badge {{ $truckProfit >= 0 ? 'bg-success' : 'bg-danger' }} fs-6 px-3 py-2 font-monospace">
+                            Net Route Profit: {{ $truckProfit >= 0 ? '+' : '' }} Rs. {{ number_format($truckProfit, 2) }}
+                        </span>
+                    </div>
                 </div>
 
-                <div class="table-responsive">
-                    <table class="table table-hover table-detail align-middle mb-0">
-                        <thead>
-                            <tr>
-                                <th style="width: 4%;" class="text-center">#</th>
-                                <th style="width: 22%;">Product Description</th>
-                                <th style="width: 12%;">Vendor</th>
-                                <th style="width: 10%;" class="text-end">Pur. Cost</th>
-                                <th style="width: 10%;" class="text-center">Loaded / Sold</th>
-                                <th style="width: 11%;" class="text-end">Sale Revenue</th>
-                                <th style="width: 10%;" class="text-end">COGS (خرید)</th>
-                                <th style="width: 11%;" class="text-end bg-success-subtle text-success fw-bold">Profit (منافع)</th>
-                                <th style="width: 10%;" class="text-end">Stock Value</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @php
-                                $sumLoadedCost = 0;
-                                $sumSoldRevenue = 0;
-                                $sumSoldCost = 0;
-                                $sumProfit = 0;
-                                $sumStockAsset = 0;
-                            @endphp
-                            @forelse($consignment->items as $idx => $tItem)
+                {{-- VIEW 1: CUSTOMER-WISE DETAILED AUDIT (DEFAULT) --}}
+                <div id="profitViewCustomer">
+                    <div class="p-3 bg-light border-bottom">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-3 col-6">
+                                <div class="bg-white border rounded p-2 text-center shadow-xs">
+                                    <span class="text-muted small d-block">Customers Served</span>
+                                    <span class="fs-5 fw-bold text-primary">{{ $consignment->sales->pluck('customer_id')->unique()->count() }}</span>
+                                </div>
+                            </div>
+                            <div class="col-md-3 col-6">
+                                <div class="bg-white border rounded p-2 text-center shadow-xs">
+                                    <span class="text-muted small d-block">Route Deliveries</span>
+                                    <span class="fs-5 fw-bold text-dark">{{ $consignment->sales->count() }} Invoices</span>
+                                </div>
+                            </div>
+                            <div class="col-md-3 col-6">
+                                <div class="bg-white border rounded p-2 text-center shadow-xs">
+                                    <span class="text-muted small d-block">Total Route Sales</span>
+                                    <span class="fs-5 fw-bold text-success font-monospace">Rs. {{ number_format($truckSales, 2) }}</span>
+                                </div>
+                            </div>
+                            <div class="col-md-3 col-6">
+                                <div class="bg-white border rounded p-2 text-center shadow-xs">
+                                    <span class="text-muted small d-block">Realized Net Profit</span>
+                                    <span class="fs-5 fw-bold {{ $truckProfit >= 0 ? 'text-success' : 'text-danger' }} font-monospace">
+                                        {{ $truckProfit >= 0 ? '+' : '' }} Rs. {{ number_format($truckProfit, 2) }}
+                                        <small class="fs-6 fw-normal">({{ $truckMargin }}%)</small>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover table-detail align-middle mb-0">
+                            <thead class="bg-light">
+                                <tr>
+                                    <th style="width: 3%;" class="text-center">#</th>
+                                    <th style="width: 23%;">Customer & Product Description</th>
+                                    <th style="width: 14%;">Vendor Source (خرید منبع)</th>
+                                    <th style="width: 8%;" class="text-center">Delivered Qty</th>
+                                    <th style="width: 10%;" class="text-end">Pur. Rate (خرید ریٹ)</th>
+                                    <th style="width: 10%;" class="text-end">Pur. Cost (خرید لاگت)</th>
+                                    <th style="width: 10%;" class="text-end">Sale Rate (فروخت ریٹ)</th>
+                                    <th style="width: 10%;" class="text-end">Sale Bill (فروخت بل)</th>
+                                    <th style="width: 12%;" class="text-end bg-success-subtle text-success fw-bold">Profit (منافع)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
                                 @php
-                                    $cost = (float) $tItem->purchase_price;
-                                    $loadedQty = (float) $tItem->loaded_qty;
-                                    $soldQty = (float) $tItem->sold_qty;
-                                    $remainingQty = (float) $tItem->remaining_qty;
-                                    $unloadedQty = (float) $tItem->unloaded_qty;
-
-                                    // Direct revenue from sales matching this truck item
-                                    $itemRevenue = (float) \App\Models\SaleItem::where('truck_consignment_item_id', $tItem->id)->sum('total');
-                                    $itemSoldCost = $soldQty * $cost;
-                                    $itemProfit = $itemRevenue - $itemSoldCost;
-                                    $itemMargin = $itemRevenue > 0 ? round(($itemProfit / $itemRevenue) * 100, 1) : 0;
-                                    $itemStockValue = ($remainingQty + $unloadedQty) * $cost;
-
-                                    $sumLoadedCost += ($loadedQty * $cost);
-                                    $sumSoldRevenue += $itemRevenue;
-                                    $sumSoldCost += $itemSoldCost;
-                                    $sumProfit += $itemProfit;
-                                    $sumStockAsset += $itemStockValue;
+                                    $grandCustSoldCost = 0;
+                                    $grandCustSoldRev = 0;
+                                    $grandCustProfit = 0;
+                                    $grandCustQty = 0;
                                 @endphp
+                                @forelse($consignment->sales as $sIdx => $sale)
+                                    @php
+                                        $saleCustName = $sale->customer_relation->customer_name ?? $sale->customer_relation->name ?? 'Walk-in Customer';
+                                        $saleCustPhone = $sale->customer_relation->mobile ?? $sale->customer_relation->phone ?? '';
+                                        $saleItemsCost = 0;
+                                        $saleItemsRev = (float) $sale->total_bill_amount;
+                                        $extraDisc = (float) ($sale->total_extradiscount ?? 0);
+                                        $netSaleRev = max(0, $saleItemsRev - $extraDisc);
+
+                                        foreach($sale->items as $sItem) {
+                                            $pRate = (float)($sItem->purchase_price > 0 ? $sItem->purchase_price : ($sItem->truckItem->purchase_price ?? 0));
+                                            $saleItemsCost += ((float)$sItem->qty * $pRate);
+                                        }
+
+                                        $saleProfit = $netSaleRev - $saleItemsCost;
+                                        $saleMargin = $netSaleRev > 0 ? round(($saleProfit / $netSaleRev) * 100, 1) : 0;
+
+                                        $grandCustSoldCost += $saleItemsCost;
+                                        $grandCustSoldRev += $netSaleRev;
+                                        $grandCustProfit += $saleProfit;
+                                    @endphp
+
+                                    {{-- CUSTOMER HEADER ROW --}}
+                                    <tr class="table-primary bg-opacity-25 border-top border-2 border-primary">
+                                        <td class="text-center fw-bold font-monospace text-primary">{{ $sIdx + 1 }}</td>
+                                        <td colspan="3">
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                <span class="fs-6 fw-bold text-dark"><i class="fas fa-user-tag text-primary me-1"></i>{{ $saleCustName }}</span>
+                                                @if($saleCustPhone)
+                                                    <span class="badge bg-light text-muted border"><i class="fas fa-phone me-1 text-success"></i>{{ $saleCustPhone }}</span>
+                                                @endif
+                                                <a href="{{ route('sales.invoice', $sale->id) }}" target="_blank" class="badge bg-primary text-white text-decoration-none">
+                                                    <i class="fas fa-receipt me-1"></i>{{ $sale->invoice_no }}
+                                                </a>
+                                                <span class="text-muted small"><i class="far fa-calendar-alt me-1"></i>{{ $sale->created_at ? \Carbon\Carbon::parse($sale->created_at)->format('d M, Y') : '—' }}</span>
+                                            </div>
+                                            @if(!empty($sale->reference))
+                                                <small class="text-secondary d-block mt-0.5 font-italic">
+                                                    <i class="fas fa-map-marker-alt text-danger me-1"></i>Route Note: {{ $sale->reference }}
+                                                </small>
+                                            @endif
+                                        </td>
+                                        <td colspan="2" class="text-end text-muted font-monospace small">
+                                            Total Cost: <strong class="text-dark">Rs. {{ number_format($saleItemsCost, 2) }}</strong>
+                                        </td>
+                                        <td colspan="2" class="text-end text-primary font-monospace small">
+                                            Total Bill: <strong class="text-primary">Rs. {{ number_format($netSaleRev, 2) }}</strong>
+                                        </td>
+                                        <td class="text-end">
+                                            <span class="badge {{ $saleProfit >= 0 ? 'bg-success' : 'bg-danger' }} fs-6 px-3 py-1 font-monospace shadow-sm">
+                                                {{ $saleProfit >= 0 ? '+' : '' }} Rs. {{ number_format($saleProfit, 2) }} ({{ $saleMargin }}%)
+                                            </span>
+                                        </td>
+                                    </tr>
+
+                                    {{-- CUSTOMER LINE ITEMS --}}
+                                    @foreach($sale->items as $iIdx => $sItem)
+                                        @php
+                                            $qty = (float) $sItem->qty;
+                                            $pRate = (float)($sItem->purchase_price > 0 ? $sItem->purchase_price : ($sItem->truckItem->purchase_price ?? 0));
+                                            $sRate = (float) $sItem->price;
+                                            $itemCost = $qty * $pRate;
+                                            $itemRev = (float) $sItem->total;
+                                            if ($extraDisc > 0 && $saleItemsRev > 0) {
+                                                $itemRev -= ($extraDisc * ($itemRev / $saleItemsRev));
+                                            }
+                                            $itemProfit = $itemRev - $itemCost;
+                                            $itemMargin = $itemRev > 0 ? round(($itemProfit / $itemRev) * 100, 1) : 0;
+                                            $vName = $sItem->vendor->name ?? ($sItem->truckItem->vendor->name ?? 'Vendor');
+                                            $grandCustQty += $qty;
+                                        @endphp
+                                        <tr>
+                                            <td class="text-center text-muted" style="font-size: 0.72rem;">{{ $sIdx + 1 }}.{{ $iIdx + 1 }}</td>
+                                            <td class="ps-4">
+                                                <div class="fw-bold text-dark">{{ $sItem->product->item_name ?? $sItem->product_name }}</div>
+                                                @if(!empty($sItem->product->item_code))
+                                                    <span class="text-muted small font-monospace">Code: {{ $sItem->product->item_code }}</span>
+                                                @endif
+                                            </td>
+                                            <td>
+                                                <span class="badge bg-light text-dark border">
+                                                    <i class="fas fa-truck-loading me-1 text-primary"></i> {{ $vName }}
+                                                </span>
+                                            </td>
+                                            <td class="text-center font-monospace">
+                                                <strong>{{ $qty }}</strong> <small class="text-muted">{{ $sItem->unit ?: 'Pcs' }}</small>
+                                            </td>
+                                            <td class="text-end font-monospace text-muted">
+                                                Rs. {{ number_format($pRate, 2) }}
+                                            </td>
+                                            <td class="text-end font-monospace text-muted fw-semibold">
+                                                Rs. {{ number_format($itemCost, 2) }}
+                                            </td>
+                                            <td class="text-end font-monospace text-dark fw-bold">
+                                                Rs. {{ number_format($sRate, 2) }}
+                                            </td>
+                                            <td class="text-end font-monospace text-primary fw-bold">
+                                                Rs. {{ number_format($itemRev, 2) }}
+                                            </td>
+                                            <td class="text-end font-monospace fw-bold {{ $itemProfit >= 0 ? 'text-success' : 'text-danger' }}">
+                                                <div>{{ $itemProfit >= 0 ? '+' : '' }} Rs. {{ number_format($itemProfit, 2) }}</div>
+                                                <div style="font-size: 0.72rem;" class="text-muted fw-normal">({{ $itemMargin }}%)</div>
+                                            </td>
+                                        </tr>
+                                    @endforeach
+                                @empty
+                                    <tr>
+                                        <td colspan="9" class="text-center py-5 text-muted">
+                                            <i class="fas fa-users-slash fs-1 text-secondary opacity-50 mb-3 d-block"></i>
+                                            <div class="fw-bold fs-6">No Customer Deliveries Recorded</div>
+                                            <p class="small text-muted mb-0">Abhi tak is truck se kisi customer ko delivery nahi ki gayi.</p>
+                                        </td>
+                                    </tr>
+                                @endforelse
+                            </tbody>
+                            @if($consignment->sales->count() > 0)
+                                <tfoot class="bg-light fw-bold border-top border-2">
+                                    <tr>
+                                        <td colspan="3" class="text-end">Consignment Route Totals:</td>
+                                        <td class="text-center font-monospace text-dark fs-6">{{ $grandCustQty }}</td>
+                                        <td class="text-end text-muted small">—</td>
+                                        <td class="text-end font-monospace text-muted fs-6">Rs. {{ number_format($grandCustSoldCost, 2) }}</td>
+                                        <td class="text-end text-muted small">—</td>
+                                        <td class="text-end font-monospace text-primary fs-6">Rs. {{ number_format($grandCustSoldRev, 2) }}</td>
+                                        <td class="text-end font-monospace {{ $grandCustProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }} fs-5">
+                                            {{ $grandCustProfit >= 0 ? '+' : '' }} Rs. {{ number_format($grandCustProfit, 2) }}
+                                        </td>
+                                    </tr>
+                                </tfoot>
+                            @endif
+                        </table>
+                    </div>
+                </div>
+
+                {{-- VIEW 2: PRODUCT & VENDOR BATCH BREAKDOWN --}}
+                <div id="profitViewProduct" style="display: none;">
+                    <div class="table-responsive">
+                        <table class="table table-hover table-detail align-middle mb-0">
+                            <thead>
                                 <tr>
-                                    <td class="text-center text-muted">{{ $idx + 1 }}</td>
-                                    <td>
-                                        <div class="fw-bold text-dark">{{ $tItem->product->item_name ?? 'Product #'.$tItem->product_id }}</div>
-                                        @if(!empty($tItem->product->item_code))
-                                            <span class="text-muted small font-monospace">Code: {{ $tItem->product->item_code }}</span>
-                                        @endif
-                                    </td>
-                                    <td>
-                                        <span class="badge bg-light text-dark border">
-                                            {{ $tItem->vendor->name ?? 'Vendor' }}
-                                        </span>
-                                    </td>
-                                    <td class="text-end font-monospace">
-                                        Rs. {{ number_format($cost, 2) }}
-                                    </td>
-                                    <td class="text-center">
-                                        <div class="font-monospace fw-semibold">{{ $soldQty }} / {{ $loadedQty }}</div>
-                                        <small class="text-muted" style="font-size: 0.72rem;">{{ $tItem->unit ?: 'Pcs' }}</small>
-                                    </td>
-                                    <td class="text-end font-monospace fw-bold text-primary">
-                                        Rs. {{ number_format($itemRevenue, 2) }}
-                                    </td>
-                                    <td class="text-end font-monospace text-muted">
-                                        Rs. {{ number_format($itemSoldCost, 2) }}
-                                    </td>
-                                    <td class="text-end font-monospace fw-bold {{ $itemProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }}">
-                                        <div>{{ $itemProfit >= 0 ? '+' : '' }} Rs. {{ number_format($itemProfit, 2) }}</div>
-                                        @if($itemRevenue > 0)
-                                            <div style="font-size: 0.72rem;">({{ $itemMargin }}%)</div>
-                                        @endif
-                                    </td>
-                                    <td class="text-end font-monospace text-warning fw-semibold">
-                                        Rs. {{ number_format($itemStockValue, 2) }}
-                                    </td>
+                                    <th style="width: 4%;" class="text-center">#</th>
+                                    <th style="width: 22%;">Product Description</th>
+                                    <th style="width: 12%;">Vendor</th>
+                                    <th style="width: 10%;" class="text-end">Pur. Cost</th>
+                                    <th style="width: 10%;" class="text-center">Loaded / Sold</th>
+                                    <th style="width: 11%;" class="text-end">Sale Revenue</th>
+                                    <th style="width: 10%;" class="text-end">COGS (خرید)</th>
+                                    <th style="width: 11%;" class="text-end bg-success-subtle text-success fw-bold">Profit (منافع)</th>
+                                    <th style="width: 10%;" class="text-end">Stock Value</th>
                                 </tr>
-                            @empty
+                            </thead>
+                            <tbody>
+                                @php
+                                    $sumLoadedCost = 0;
+                                    $sumSoldRevenue = 0;
+                                    $sumSoldCost = 0;
+                                    $sumProfit = 0;
+                                    $sumStockAsset = 0;
+                                @endphp
+                                @forelse($consignment->items as $idx => $tItem)
+                                    @php
+                                        $cost = (float) $tItem->purchase_price;
+                                        $loadedQty = (float) $tItem->loaded_qty;
+                                        $soldQty = (float) $tItem->sold_qty;
+                                        $remainingQty = (float) $tItem->remaining_qty;
+                                        $unloadedQty = (float) $tItem->unloaded_qty;
+
+                                        // Direct revenue from sales matching this truck item
+                                        $itemRevenue = (float) \App\Models\SaleItem::where('truck_consignment_item_id', $tItem->id)->sum('total');
+                                        $itemSoldCost = $soldQty * $cost;
+                                        $itemProfit = $itemRevenue - $itemSoldCost;
+                                        $itemMargin = $itemRevenue > 0 ? round(($itemProfit / $itemRevenue) * 100, 1) : 0;
+                                        $itemStockValue = ($remainingQty + $unloadedQty) * $cost;
+
+                                        $sumLoadedCost += ($loadedQty * $cost);
+                                        $sumSoldRevenue += $itemRevenue;
+                                        $sumSoldCost += $itemSoldCost;
+                                        $sumProfit += $itemProfit;
+                                        $sumStockAsset += $itemStockValue;
+                                    @endphp
+                                    <tr>
+                                        <td class="text-center text-muted">{{ $idx + 1 }}</td>
+                                        <td>
+                                            <div class="fw-bold text-dark">{{ $tItem->product->item_name ?? 'Product #'.$tItem->product_id }}</div>
+                                            @if(!empty($tItem->product->item_code))
+                                                <span class="text-muted small font-monospace">Code: {{ $tItem->product->item_code }}</span>
+                                            @endif
+                                        </td>
+                                        <td>
+                                            <span class="badge bg-light text-dark border">
+                                                {{ $tItem->vendor->name ?? 'Vendor' }}
+                                            </span>
+                                        </td>
+                                        <td class="text-end font-monospace">
+                                            Rs. {{ number_format($cost, 2) }}
+                                        </td>
+                                        <td class="text-center">
+                                            <div class="font-monospace fw-semibold">{{ $soldQty }} / {{ $loadedQty }}</div>
+                                            <small class="text-muted" style="font-size: 0.72rem;">{{ $tItem->unit ?: 'Pcs' }}</small>
+                                        </td>
+                                        <td class="text-end font-monospace fw-bold text-primary">
+                                            Rs. {{ number_format($itemRevenue, 2) }}
+                                        </td>
+                                        <td class="text-end font-monospace text-muted">
+                                            Rs. {{ number_format($itemSoldCost, 2) }}
+                                        </td>
+                                        <td class="text-end font-monospace fw-bold {{ $itemProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }}">
+                                            <div>{{ $itemProfit >= 0 ? '+' : '' }} Rs. {{ number_format($itemProfit, 2) }}</div>
+                                            @if($itemRevenue > 0)
+                                                <div style="font-size: 0.72rem;">({{ $itemMargin }}%)</div>
+                                            @endif
+                                        </td>
+                                        <td class="text-end font-monospace text-warning fw-semibold">
+                                            Rs. {{ number_format($itemStockValue, 2) }}
+                                        </td>
+                                    </tr>
+                                @empty
+                                    <tr>
+                                        <td colspan="9" class="text-center py-4 text-muted">No items available.</td>
+                                    </tr>
+                                @endforelse
+                            </tbody>
+                            <tfoot class="bg-light fw-bold">
                                 <tr>
-                                    <td colspan="9" class="text-center py-4 text-muted">No items available.</td>
+                                    <td colspan="5" class="text-end">Consignment Totals:</td>
+                                    <td class="text-end font-monospace text-primary fs-6">Rs. {{ number_format($sumSoldRevenue, 2) }}</td>
+                                    <td class="text-end font-monospace text-muted fs-6">Rs. {{ number_format($sumSoldCost, 2) }}</td>
+                                    <td class="text-end font-monospace {{ $sumProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }} fs-5">
+                                        {{ $sumProfit >= 0 ? '+' : '' }} Rs. {{ number_format($sumProfit, 2) }}
+                                    </td>
+                                    <td class="text-end font-monospace text-warning fs-6">Rs. {{ number_format($sumStockAsset, 2) }}</td>
                                 </tr>
-                            @endforelse
-                        </tbody>
-                        <tfoot class="bg-light fw-bold">
-                            <tr>
-                                <td colspan="5" class="text-end">Consignment Totals:</td>
-                                <td class="text-end font-monospace text-primary fs-6">Rs. {{ number_format($sumSoldRevenue, 2) }}</td>
-                                <td class="text-end font-monospace text-muted fs-6">Rs. {{ number_format($sumSoldCost, 2) }}</td>
-                                <td class="text-end font-monospace {{ $sumProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }} fs-5">
-                                    {{ $sumProfit >= 0 ? '+' : '' }} Rs. {{ number_format($sumProfit, 2) }}
-                                </td>
-                                <td class="text-end font-monospace text-warning fs-6">Rs. {{ number_format($sumStockAsset, 2) }}</td>
-                            </tr>
-                        </tfoot>
-                    </table>
+                            </tfoot>
+                        </table>
+                    </div>
                 </div>
 
                 {{-- FINANCIAL HIGHLIGHT CARD --}}
@@ -583,6 +791,21 @@
                             <span class="text-muted small">2. Total Direct Sales:</span>
                             <div class="fw-bold font-monospace text-primary fs-6">Rs. {{ number_format($truckSales, 2) }}</div>
                         </div>
+                        <div class="col-md-3">
+                            <span class="text-muted small">3. Realized Cash Profit:</span>
+                            <div class="fw-bold font-monospace text-success fs-5">
+                                + Rs. {{ number_format($truckProfit, 2) }} ({{ $truckMargin }}%)
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <span class="text-muted small">4. Stock Value (Truck + Warehouse):</span>
+                            <div class="fw-bold font-monospace text-warning fs-6">Rs. {{ number_format($truckRemainingValue + $truckUnloadedValue, 2) }}</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
                         <div class="col-md-3">
                             <span class="text-muted small">3. Realized Cash Profit:</span>
                             <div class="fw-bold font-monospace text-success fs-5">
@@ -621,16 +844,36 @@
                     <table class="table table-hover table-detail align-middle mb-0">
                         <thead>
                             <tr>
-                                <th style="width: 14%;">Invoice #</th>
-                                <th style="width: 22%;">Customer Name</th>
-                                <th style="width: 14%;">Delivery Date</th>
-                                <th style="width: 30%;">Products Delivered</th>
-                                <th style="width: 12%;" class="text-end">Bill Amount</th>
-                                <th style="width: 8%;" class="text-center">Action</th>
+                                <th style="width: 10%;">Invoice #</th>
+                                <th style="width: 18%;">Customer Name</th>
+                                <th style="width: 11%;">Delivery Date</th>
+                                <th style="width: 25%;">Products Delivered</th>
+                                <th style="width: 10%;" class="text-end">Goods Cost (خرید)</th>
+                                <th style="width: 10%;" class="text-end">Sale Bill (فروخت)</th>
+                                <th style="width: 10%;" class="text-end bg-success-subtle text-success fw-bold">Profit (منافع)</th>
+                                <th style="width: 6%;" class="text-center">Action</th>
                             </tr>
                         </thead>
                         <tbody>
+                            @php
+                                $sumSalesCost = 0;
+                                $sumSalesNet = 0;
+                                $sumSalesProfit = 0;
+                            @endphp
                             @forelse($consignment->sales as $sale)
+                                @php
+                                    $saleCost = 0;
+                                    foreach($sale->items as $sItem) {
+                                        $pRate = (float)($sItem->purchase_price > 0 ? $sItem->purchase_price : ($sItem->truckItem->purchase_price ?? 0));
+                                        $saleCost += ((float)$sItem->qty * $pRate);
+                                    }
+                                    $saleBill = (float)$sale->total_net;
+                                    $sProfit = $saleBill - $saleCost;
+                                    $sMargin = $saleBill > 0 ? round(($sProfit / $saleBill) * 100, 1) : 0;
+                                    $sumSalesCost += $saleCost;
+                                    $sumSalesNet += $saleBill;
+                                    $sumSalesProfit += $sProfit;
+                                @endphp
                                 <tr>
                                     <td>
                                         <a href="{{ route('sales.invoice', $sale->id) }}" target="_blank" class="fw-bold font-monospace text-primary text-decoration-none">
@@ -640,6 +883,9 @@
                                     <td>
                                         <div class="fw-bold text-dark">{{ $sale->customer_relation->customer_name ?? $sale->customer_relation->name ?? 'Walk-in Customer' }}</div>
                                         <small class="text-muted">{{ $sale->customer_relation->mobile ?? $sale->customer_relation->phone ?? '' }}</small>
+                                        @if(!empty($sale->reference))
+                                            <div class="small text-secondary mt-0.5"><i class="fas fa-map-marker-alt text-danger me-1"></i>{{ $sale->reference }}</div>
+                                        @endif
                                     </td>
                                     <td>
                                         {{ $sale->created_at ? \Carbon\Carbon::parse($sale->created_at)->format('d M, Y') : '—' }}
@@ -649,27 +895,37 @@
                                             @foreach($sale->items as $sItem)
                                                 <li>
                                                     <i class="fas fa-check text-success me-1"></i>
-                                                    {{ $sItem->product->item_name ?? 'Product' }}: 
+                                                    {{ $sItem->product->item_name ?? $sItem->product_name }}: 
                                                     <strong>{{ (float)$sItem->qty }}</strong> {{ $sItem->unit ?: 'Pcs' }}
-                                                    @if($sItem->vendor_id)
-                                                        <span class="text-muted">({{ \App\Models\Vendor::find($sItem->vendor_id)->name ?? 'Vendor' }})</span>
+                                                    @php
+                                                        $vName = $sItem->vendor->name ?? ($sItem->truckItem->vendor->name ?? null);
+                                                    @endphp
+                                                    @if($vName)
+                                                        <span class="badge bg-light text-dark border py-0 px-1 font-monospace" style="font-size: 0.68rem;">{{ $vName }}</span>
                                                     @endif
                                                 </li>
                                             @endforeach
                                         </ul>
                                     </td>
-                                    <td class="text-end fw-bold font-monospace text-success fs-6">
-                                        Rs. {{ number_format($sale->total_net, 2) }}
+                                    <td class="text-end font-monospace text-muted">
+                                        Rs. {{ number_format($saleCost, 2) }}
+                                    </td>
+                                    <td class="text-end fw-bold font-monospace text-primary">
+                                        Rs. {{ number_format($saleBill, 2) }}
+                                    </td>
+                                    <td class="text-end font-monospace fw-bold {{ $sProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }}">
+                                        <div>{{ $sProfit >= 0 ? '+' : '' }} Rs. {{ number_format($sProfit, 2) }}</div>
+                                        <div style="font-size: 0.70rem;" class="fw-normal text-muted">({{ $sMargin }}%)</div>
                                     </td>
                                     <td class="text-center">
                                         <a href="{{ route('sales.invoice', $sale->id) }}" target="_blank" class="btn btn-sm btn-outline-primary" title="View Sale Invoice">
-                                            <i class="fas fa-print me-1"></i> Print Bill
+                                            <i class="fas fa-print me-1"></i> Print
                                         </a>
                                     </td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="6" class="text-center py-5 text-muted">
+                                    <td colspan="8" class="text-center py-5 text-muted">
                                         <i class="fas fa-truck-loading fs-1 text-secondary opacity-50 mb-3 d-block"></i>
                                         <div class="fw-bold fs-6">No Route Sales Yet</div>
                                         <p class="small text-muted mb-3">Abhi tak is truck se koi direct customer sale nahi hui.</p>
@@ -682,6 +938,19 @@
                                 </tr>
                             @endforelse
                         </tbody>
+                        @if($consignment->sales->count() > 0)
+                            <tfoot class="bg-light fw-bold border-top border-2">
+                                <tr>
+                                    <td colspan="4" class="text-end">Total Direct Sales:</td>
+                                    <td class="text-end font-monospace text-muted fs-6">Rs. {{ number_format($sumSalesCost, 2) }}</td>
+                                    <td class="text-end font-monospace text-primary fs-6">Rs. {{ number_format($sumSalesNet, 2) }}</td>
+                                    <td class="text-end font-monospace {{ $sumSalesProfit >= 0 ? 'text-success bg-success-subtle' : 'text-danger bg-danger-subtle' }} fs-6">
+                                        {{ $sumSalesProfit >= 0 ? '+' : '' }} Rs. {{ number_format($sumSalesProfit, 2) }}
+                                    </td>
+                                    <td></td>
+                                </tr>
+                            </tfoot>
+                        @endif
                     </table>
                 </div>
             </div>
@@ -795,4 +1064,21 @@
 
 <script src="{{ asset('assets/js/jquery.min.js') }}"></script>
 <script src="{{ asset('assets/vendors/bootstrap5/js/bootstrap.bundle.min.js') }}"></script>
+<script>
+    $(document).ready(function() {
+        $('.btnProfitView').on('click', function() {
+            var view = $(this).data('view');
+            $('.btnProfitView').removeClass('active text-primary').addClass('text-secondary');
+            $(this).addClass('active text-primary').removeClass('text-secondary');
+
+            if (view === 'product') {
+                $('#profitViewCustomer').hide();
+                $('#profitViewProduct').fadeIn(150);
+            } else {
+                $('#profitViewProduct').hide();
+                $('#profitViewCustomer').fadeIn(150);
+            }
+        });
+    });
+</script>
 @endsection

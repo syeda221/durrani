@@ -461,6 +461,11 @@
                                         <i class="fas fa-eye"></i>
                                     </a>
 
+                                    {{-- Edit Truck Consignment --}}
+                                    <a href="{{ route('truck-purchase.edit', $c->id) }}" class="btn btn-outline-warning btn-action-icon" title="Edit Truck & Vendor Purchases">
+                                        <i class="fas fa-edit"></i>
+                                    </a>
+
                                     {{-- Direct Sale on Route (if In Transit and stock remaining) --}}
                                     @if($c->status === 'in_transit' && $totalRemaining > 0)
                                         <a href="{{ route('truck-purchase.sale.create', $c->id) }}" class="btn btn-success btn-action-icon text-white" title="Direct Sale / Delivery from Truck">
