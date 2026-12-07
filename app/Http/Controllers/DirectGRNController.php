@@ -619,7 +619,7 @@ class DirectGRNController extends Controller
             $purchase->status_purchase = 'Approved';
             $purchase->save();
 
-            // Save Items
+            // Save Items & Sync Catalog Purchase Price
             foreach ($itemsToCreate as $it) {
                 PurchaseItem::create([
                     'purchase_id' => $purchase->id,
@@ -631,6 +631,10 @@ class DirectGRNController extends Controller
                     'line_total' => $it['line_total'],
                     'color' => $it['color'],
                 ]);
+
+                if ((float) ($it['price'] ?? 0) > 0 && !empty($it['product_id'])) {
+                    \App\Models\Product::syncPurchasePriceById((int) $it['product_id'], (float) $it['price']);
+                }
             }
 
             // Mark all GRNs as Invoiced

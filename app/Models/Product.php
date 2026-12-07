@@ -28,6 +28,86 @@ class Product extends Model
         return $this->purchase_price_per_piece;
     }
 
+    /**
+     * Keep product catalog purchase cost & base variant cost in sync across purchases/GRNs/truck unloads.
+     */
+    public static function syncPurchasePriceById(int $productId, float $price, string $unit = 'Pcs'): void
+    {
+        if ($productId <= 0 || $price <= 0) {
+            return;
+        }
+
+        try {
+            $prod = static::find($productId);
+            if (!$prod) {
+                return;
+            }
+
+            $u = strtolower(trim($unit));
+            $ppb = ($prod->pieces_per_box > 0) ? (float) $prod->pieces_per_box : 1.0;
+            $ppm2 = (float) ($prod->pieces_per_m2 ?? 0);
+            $sizeMode = $prod->size_mode ?? '';
+            $isCartonUnit = in_array($u, ['carton', 'ctn', 'box', 'pack', 'dozen', 'dzn', 'bundle', 'roll'])
+                || (in_array($sizeMode, ['by_cartons', 'by_box']) && !in_array($u, ['pcs', 'pc', 'piece', 'pieces']));
+
+            $updateData = [];
+            $piecePrice = $price;
+
+            if ($sizeMode === 'by_size') {
+                $updateData['purchase_price_per_m2'] = $price;
+                if ($ppm2 > 0) {
+                    $piecePrice = round($price / $ppm2, 2);
+                    $updateData['purchase_price_per_piece'] = $piecePrice;
+                    $updateData['purchase_price_per_box'] = round($piecePrice * $ppb, 2);
+                }
+            } elseif ($isCartonUnit) {
+                $updateData['purchase_price_per_box'] = $price;
+                $piecePrice = $ppb > 0 ? round($price / $ppb, 2) : $price;
+                $updateData['purchase_price_per_piece'] = $piecePrice;
+                if ($ppm2 > 0) {
+                    $updateData['purchase_price_per_m2'] = round($piecePrice * $ppm2, 2);
+                }
+            } else {
+                $updateData['purchase_price_per_piece'] = $price;
+                $updateData['purchase_price_per_box'] = round($price * $ppb, 2);
+                if ($ppm2 > 0) {
+                    $updateData['purchase_price_per_m2'] = round($price * $ppm2, 2);
+                }
+            }
+
+            if (!empty($prod->color)) {
+                $rawVariants = $prod->color;
+                $b64 = base64_decode($rawVariants, true);
+                if ($b64 !== false && (str_starts_with(trim($b64), '[') || str_starts_with(trim($b64), '{'))) {
+                    $rawVariants = $b64;
+                }
+                $decoded = json_decode($rawVariants, true);
+                if (is_string($decoded)) {
+                    $decoded = json_decode($decoded, true);
+                }
+                if (is_array($decoded) && count($decoded) > 0) {
+                    $modified = false;
+                    foreach ($decoded as $idx => &$v) {
+                        if (!empty($v['is_base_variant']) || (isset($v['conv_factor']) && (float) $v['conv_factor'] == 1) || $idx === 0) {
+                            $v['purch_price'] = $piecePrice;
+                            $modified = true;
+                        }
+                    }
+                    unset($v);
+                    if ($modified) {
+                        $updateData['color'] = json_encode($decoded);
+                    }
+                }
+            }
+
+            if (!empty($updateData)) {
+                $prod->update($updateData);
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Product Purchase Price Sync Notice (Product #{$productId}): " . $e->getMessage());
+        }
+    }
+
     public function warehouses()
     {
         return $this->belongsToMany(Warehouse::class, 'warehouse_stocks', 'product_id', 'warehouse_id')

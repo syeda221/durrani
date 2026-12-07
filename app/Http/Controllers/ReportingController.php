@@ -8,9 +8,53 @@ use App\Models\Warehouse;
 use App\Models\Unit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ReportingController extends Controller
 {
+    private function applyFinalizedSalesFilterForProfitLoss($query, string $table = 'sales')
+    {
+        $p = $table !== '' ? $table . '.' : '';
+
+        return $query->whereIn($p . 'sale_status', ['posted', 'returned'])
+            ->where(function ($q) use ($p) {
+                $q->whereNull($p . 'sale_type')
+                    ->orWhere($p . 'sale_type', 'direct_sale')
+                    ->orWhere(function ($so) use ($p) {
+                        $so->where($p . 'sale_type', 'sales_order')
+                            ->where(function ($inv) use ($p) {
+                                $inv->whereNull($p . 'invoice_no')
+                                    ->orWhere($p . 'invoice_no', 'not like', 'SO-%');
+                            });
+                    });
+            })
+            ->where(function ($q) use ($p) {
+                $q->whereNull($p . 'invoice_no')
+                    ->orWhere(function ($inv) use ($p) {
+                        $inv->where($p . 'invoice_no', 'not like', 'SO-%')
+                            ->where($p . 'invoice_no', 'not like', 'QUO-%');
+                    });
+            });
+    }
+
+    private function applyApprovedReturnsFilterForProfitLoss($query, string $table = 'sale_returns')
+    {
+        $p = $table !== '' ? $table . '.' : '';
+        if (Schema::hasColumn('sale_returns', 'status')) {
+            $query->where(function ($q) use ($p) {
+                $q->whereNull($p . 'status')
+                    ->orWhereNotIn($p . 'status', ['rejected', 'pending', 'cancelled', 'draft']);
+            });
+        }
+        if (Schema::hasColumn('sale_returns', 'return_status')) {
+            $query->where(function ($q) use ($p) {
+                $q->whereNull($p . 'return_status')
+                    ->orWhereNotIn($p . 'return_status', ['rejected', 'pending', 'cancelled']);
+            });
+        }
+
+        return $query;
+    }
     public function onhand()
     {
         $rows = Product::leftJoin('v_stock_onhand as soh', 'soh.product_id', '=', 'products.id')
@@ -857,19 +901,21 @@ class ReportingController extends Controller
         if ($productId && $productId !== 'all') {
             $productsQuery->where('id', $productId);
         } else {
-            // Performance optimization: only load products that have activity in the date range
+            // Performance optimization: only load products that have finalized activity in the date range
             $soldProdIds = DB::table('sale_items')
                 ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
                 ->whereBetween('sales.created_at', [$start, $end]);
+            $this->applyFinalizedSalesFilterForProfitLoss($soldProdIds, 'sales');
             if ($customerId && $customerId !== 'all') {
                 $soldProdIds->where('sales.customer_id', $customerId);
             }
             $activePids = $soldProdIds->pluck('sale_items.product_id')->filter()->unique()->toArray();
 
-            $retProdIds = DB::table('sale_return_items')
+            $retProdIdsQuery = DB::table('sale_return_items')
                 ->join('sale_returns', 'sale_returns.id', '=', 'sale_return_items.sale_return_id')
-                ->whereBetween('sale_returns.created_at', [$start, $end])
-                ->pluck('sale_return_items.product_id')->filter()->unique()->toArray();
+                ->whereBetween('sale_returns.created_at', [$start, $end]);
+            $this->applyApprovedReturnsFilterForProfitLoss($retProdIdsQuery, 'sale_returns');
+            $retProdIds = $retProdIdsQuery->pluck('sale_return_items.product_id')->filter()->unique()->toArray();
 
             $allPids = array_unique(array_merge($activePids, $retProdIds));
             if (!empty($allPids)) {
@@ -924,11 +970,12 @@ class ReportingController extends Controller
             }
 
             if (count($parsedVariants) > 0) {
-                // Fetch all sales and returns for this product to distribute
+                // Fetch finalized sales and approved returns for this product to distribute
                 $saleQuery = DB::table('sale_items')
                     ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
                     ->where('sale_items.product_id', $product->id);
-                
+                $this->applyFinalizedSalesFilterForProfitLoss($saleQuery, 'sales');
+
                 if ($start && $end) {
                     $saleQuery->whereBetween('sales.created_at', [$start, $end]);
                 }
@@ -1015,6 +1062,7 @@ class ReportingController extends Controller
                 $returnQuery = DB::table('sale_return_items as sri')
                     ->join('sale_returns as sr', 'sr.id', '=', 'sri.sale_return_id')
                     ->where('sri.product_id', $product->id);
+                $this->applyApprovedReturnsFilterForProfitLoss($returnQuery, 'sr');
                 
                 if ($start && $end) {
                     $returnQuery->whereBetween('sr.created_at', [$start, $end]);
@@ -1088,11 +1136,13 @@ class ReportingController extends Controller
                     $soldQtyPieces = 0;
                     $soldAmount = 0;
                     $explicitCogs = 0;
-                    $hasExplicitCogs = false;
+                    $explicitQtyPieces = 0;
                     foreach ($salesList as $sItem) {
                         if ($this->matchSaleItemToVariant($sItem, $v, $isDefaultVariant)) {
                             $itemQty = isset($sItem->qty) ? (float) $sItem->qty : (float) ($sItem->total_pieces ?? 0);
-                            $itemPieces = isset($sItem->total_pieces) ? (float) $sItem->total_pieces : $itemQty;
+                            $itemPieces = isset($sItem->total_pieces) && (float) $sItem->total_pieces > 0
+                                ? (float) $sItem->total_pieces
+                                : $itemQty;
                             $soldQty += $itemQty;
                             $soldQtyPieces += $itemPieces;
                             
@@ -1107,7 +1157,7 @@ class ReportingController extends Controller
 
                             if (isset($sItem->purchase_price) && (float)$sItem->purchase_price > 0) {
                                 $explicitCogs += $itemPieces * (float)$sItem->purchase_price;
-                                $hasExplicitCogs = true;
+                                $explicitQtyPieces += $itemPieces;
                             }
                         }
                     }
@@ -1130,20 +1180,21 @@ class ReportingController extends Controller
                         }
                     }
 
-                    $vAveragePrice = (float) ($v['purch_price'] ?? 0);
-                    if ($vAveragePrice <= 0) {
-                        $vAveragePrice = (float) ($averagePrice > 0 ? $averagePrice : $productPurchPrice);
+                    $vFallbackPrice = (float) ($v['purch_price'] ?? 0);
+                    if ($vFallbackPrice > 0 && in_array($product->size_mode, ['by_kg', 'by_meter', 'by_feet']) && ! $isBase && $vConv > 0) {
+                        $vFallbackPrice = $vFallbackPrice / $vConv;
                     }
-                    if ($vAveragePrice <= 0 && $hasExplicitCogs && $soldQtyPieces > 0) {
-                        $vAveragePrice = $explicitCogs / $soldQtyPieces;
+                    if ($vFallbackPrice <= 0) {
+                        $vFallbackPrice = (float) ($averagePrice > 0 ? $averagePrice : $productPurchPrice);
                     }
+
+                    $nonExplicitQty = max(0, $soldQtyPieces - $explicitQtyPieces);
+                    $grossSoldCogs = $explicitCogs + ($nonExplicitQty * $vFallbackPrice);
+                    $vAveragePrice = $soldQtyPieces > 0 ? ($grossSoldCogs / $soldQtyPieces) : $vFallbackPrice;
+
                     $netSoldAmount = $soldAmount - $returnedAmount;
                     $netQtyPieces = $soldQtyPieces - $returnedQtyPieces;
-                    $costQty = $netQtyPieces;
-                    if (in_array($product->size_mode, ['by_kg', 'by_meter', 'by_feet']) && ! $isBase && $vConv > 0) {
-                        $costQty = $netQtyPieces / $vConv;
-                    }
-                    $costOfGoodsSold = $costQty * $vAveragePrice;
+                    $costOfGoodsSold = $grossSoldCogs - ($returnedQtyPieces * $vAveragePrice);
                     $grossProfit = $netSoldAmount - $costOfGoodsSold;
 
                     if ($soldQtyPieces > 0 || $returnedQtyPieces > 0) {
@@ -1238,11 +1289,12 @@ class ReportingController extends Controller
                     }
                 }
             } else {
-                // Product has no variants: original logic
+                // Product has no variants: finalized sales only
                 $saleQuery = DB::table('sale_items')
                     ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
                     ->where('sale_items.product_id', $product->id);
-                
+                $this->applyFinalizedSalesFilterForProfitLoss($saleQuery, 'sales');
+
                 if ($start && $end) {
                     $saleQuery->whereBetween('sales.created_at', [$start, $end]);
                 }
@@ -1264,10 +1316,12 @@ class ReportingController extends Controller
                 $soldQtyPieces = 0;
                 $soldAmount = 0;
                 $explicitCogs = 0;
-                $hasExplicitCogs = false;
+                $explicitQtyPieces = 0;
                 foreach ($salesList as $sItem) {
                     $itemQty = isset($sItem->qty) ? (float) $sItem->qty : (float) ($sItem->total_pieces ?? 0);
-                    $itemPieces = isset($sItem->total_pieces) ? (float) $sItem->total_pieces : $itemQty;
+                    $itemPieces = isset($sItem->total_pieces) && (float) $sItem->total_pieces > 0
+                        ? (float) $sItem->total_pieces
+                        : $itemQty;
                     $soldQty += $itemQty;
                     $soldQtyPieces += $itemPieces;
                     
@@ -1282,13 +1336,14 @@ class ReportingController extends Controller
 
                     if (isset($sItem->purchase_price) && (float)$sItem->purchase_price > 0) {
                         $explicitCogs += $itemPieces * (float)$sItem->purchase_price;
-                        $hasExplicitCogs = true;
+                        $explicitQtyPieces += $itemPieces;
                     }
                 }
                 
                 $returnQuery = DB::table('sale_return_items as sri')
                     ->join('sale_returns as sr', 'sr.id', '=', 'sri.sale_return_id')
                     ->where('sri.product_id', $product->id);
+                $this->applyApprovedReturnsFilterForProfitLoss($returnQuery, 'sr');
                 
                 if ($start && $end) {
                     $returnQuery->whereBetween('sr.created_at', [$start, $end]);
@@ -1302,14 +1357,14 @@ class ReportingController extends Controller
                     $returnedAmount += (float) $rItem->line_total;
                 }
 
-                $effectiveAveragePrice = $averagePrice > 0 ? $averagePrice : $productPurchPrice;
-                if ($effectiveAveragePrice <= 0 && $hasExplicitCogs && $soldQtyPieces > 0) {
-                    $effectiveAveragePrice = $explicitCogs / $soldQtyPieces;
-                }
+                $fallbackAvgPrice = $averagePrice > 0 ? $averagePrice : $productPurchPrice;
+                $nonExplicitQty = max(0, $soldQtyPieces - $explicitQtyPieces);
+                $grossSoldCogs = $explicitCogs + ($nonExplicitQty * $fallbackAvgPrice);
+                $effectiveAveragePrice = $soldQtyPieces > 0 ? ($grossSoldCogs / $soldQtyPieces) : $fallbackAvgPrice;
 
                 $netSoldAmount = $soldAmount - $returnedAmount;
                 $netQtyPieces = $soldQtyPieces - $returnedQtyPieces;
-                $costOfGoodsSold = $netQtyPieces * $effectiveAveragePrice;
+                $costOfGoodsSold = $grossSoldCogs - ($returnedQtyPieces * $effectiveAveragePrice);
                 $grossProfit = $netSoldAmount - $costOfGoodsSold;
 
                 if ($soldQtyPieces > 0 || $returnedQtyPieces > 0) {
@@ -1388,10 +1443,11 @@ class ReportingController extends Controller
             }
         }
 
-        // 2b. Manual Products P&L
+        // 2b. Manual Products P&L (Finalized Sales Only)
         $manualSaleQuery = DB::table('sale_items')
             ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
             ->where('sale_items.is_manual', 1);
+        $this->applyFinalizedSalesFilterForProfitLoss($manualSaleQuery, 'sales');
 
         if ($start && $end) {
             $manualSaleQuery->whereBetween('sales.created_at', [$start, $end]);
@@ -1436,6 +1492,7 @@ class ReportingController extends Controller
                     ->join('sale_returns', 'sale_returns.id', '=', 'sale_return_items.sale_return_id')
                     ->where('sale_return_items.is_manual', 1)
                     ->where('sale_return_items.product_name', $mName);
+                $this->applyApprovedReturnsFilterForProfitLoss($manualRetQuery, 'sale_returns');
 
                 if ($start && $end) {
                     $manualRetQuery->whereBetween('sale_returns.created_at', [$start, $end]);
@@ -1476,9 +1533,13 @@ class ReportingController extends Controller
             }
         }
 
-        // 3. Calculate Expenses
+        // 3. Calculate Expenses (Exclude cancelled/draft vouchers)
         $expenseQueryV1 = DB::table('expense_vouchers');
-        $expenseQueryV2 = DB::table('voucher_masters')->where('voucher_type', 'expense');
+        $expenseQueryV2 = DB::table('voucher_masters')
+            ->where('voucher_type', 'expense')
+            ->where(function ($q) {
+                $q->whereNull('status')->orWhere('status', 'posted');
+            });
 
         if ($start && $end) {
             $expenseQueryV1->whereBetween('entry_date', [$start, $end]);
@@ -1487,9 +1548,10 @@ class ReportingController extends Controller
 
         $totalExpenses = $expenseQueryV1->sum('total_amount') + $expenseQueryV2->sum('total_amount');
 
-        // 4. Top 10 Customers by Profit
+        // 4. Top 10 Customers by Profit (Finalized Sales Only)
         $activeCustomerIds = DB::table('sales')
             ->whereBetween('created_at', [$start, $end]);
+        $this->applyFinalizedSalesFilterForProfitLoss($activeCustomerIds, 'sales');
         if ($customerId && $customerId !== 'all') {
             $activeCustomerIds->where('customer_id', $customerId);
         }
@@ -1502,16 +1564,18 @@ class ReportingController extends Controller
             $custSaleQuery = DB::table('sale_items')
                 ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
                 ->where('sales.customer_id', $customer->id);
+            $this->applyFinalizedSalesFilterForProfitLoss($custSaleQuery, 'sales');
 
             if ($start && $end) {
                 $custSaleQuery->whereBetween('sales.created_at', [$start, $end]);
             }
 
             $custSaleItems = $custSaleQuery->select(
-                'sale_items.product_id', 
+                'sale_items.product_id',
                 'sale_items.is_manual',
                 'sale_items.purchase_price',
                 'sale_items.color',
+                'sale_items.qty',
                 'sale_items.total_pieces',
                 'sale_items.total',
                 'sales.total_extradiscount',
@@ -1522,9 +1586,10 @@ class ReportingController extends Controller
             $custCogs = 0;
 
             foreach ($custSaleItems as $item) {
+                $qtyPieces = (float) (($item->total_pieces ?? 0) > 0 ? $item->total_pieces : ($item->qty ?? 0));
                 $avgPrice = 0;
-                
-                if ($item->is_manual) {
+
+                if ($item->is_manual || (float) ($item->purchase_price ?? 0) > 0) {
                     $avgPrice = (float) $item->purchase_price;
                 } else {
                     $product = $products->firstWhere('id', $item->product_id);
@@ -1556,7 +1621,13 @@ class ReportingController extends Controller
                                     if ($vS === '') $vS = '-';
 
                                     if ($vC === $vColor && $vS === $vSize) {
-                                        $avgPrice = (float) ($v['purch_price'] ?? 0);
+                                        $vPurch = (float) ($v['purch_price'] ?? 0);
+                                        if ($vPurch > 0 && in_array($product->size_mode, ['by_kg', 'by_meter', 'by_feet'])) {
+                                            $vConv = (float) ($v['conv_factor'] ?? 1);
+                                            $avgPrice = $vConv > 0 ? ($vPurch / $vConv) : $vPurch;
+                                        } else {
+                                            $avgPrice = $vPurch;
+                                        }
                                         break;
                                     }
                                 }
@@ -1576,7 +1647,7 @@ class ReportingController extends Controller
                 }
 
                 $custRevenue += $itemNet;
-                $custCogs += (float) ($item->total_pieces ?? 0) * $avgPrice;
+                $custCogs += $qtyPieces * $avgPrice;
             }
 
             $custProfit = $custRevenue - $custCogs;

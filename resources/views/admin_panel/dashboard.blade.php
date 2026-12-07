@@ -868,7 +868,10 @@
                 <div class="conclusion-biz-tag">TOTAL BUSINESS VALUE</div>
                 <div class="conclusion-biz-breakdown">
                     Net Liquid Balance <strong>Rs. {{ number_format($calcLiquidBalance, 0) }}</strong><br>
-                    + Stock Value <strong>Rs. {{ number_format($totalStockValue ?? 0, 0) }}</strong>
+                    + Warehouse Stock <strong>Rs. {{ number_format($warehouseStockValue ?? $totalStockValue ?? 0, 0) }}</strong>
+                    @if(($inTransitTruckStockValue ?? 0) > 0)
+                        <br>+ In-Transit Truck Stock <strong>Rs. {{ number_format($inTransitTruckStockValue ?? 0, 0) }}</strong>
+                    @endif
                 </div>
                 <div class="conclusion-total-val">
                     Rs. {{ number_format($calcTotalBusinessValue, 0) }}
@@ -930,7 +933,13 @@
             </div>
             <div class="kpi-value">Rs {{ number_format($purchasesThisMonth ?? 0, 0) }}</div>
             <div class="d-flex align-items-center justify-content-between mt-1" style="font-size:0.68rem; color:rgba(255,255,255,0.95); font-weight:700;">
-                <span class="kpi-trend up"><i class="fas fa-arrow-up"></i> 12.3%</span>
+                @if(!is_null($purchasesTrendPct ?? null))
+                    <span class="kpi-trend {{ $purchasesTrendPct >= 0 ? 'up' : 'down' }}">
+                        <i class="fas {{ $purchasesTrendPct >= 0 ? 'fa-arrow-up' : 'fa-arrow-down' }}"></i> {{ abs($purchasesTrendPct) }}%
+                    </span>
+                @else
+                    <span class="kpi-sub-text">This Month</span>
+                @endif
                 <span style="color:#ffffff;">View →</span>
             </div>
         </div>
@@ -943,7 +952,13 @@
             </div>
             <div class="kpi-value">Rs {{ number_format($grossProfitThisMonth ?? 0, 0) }}</div>
             <div class="d-flex align-items-center justify-content-between mt-1" style="font-size:0.68rem; color:rgba(255,255,255,0.95); font-weight:700;">
-                <span class="kpi-trend up"><i class="fas fa-arrow-up"></i> 22.5%</span>
+                @if(!is_null($grossProfitTrendPct ?? null))
+                    <span class="kpi-trend {{ $grossProfitTrendPct >= 0 ? 'up' : 'down' }}">
+                        <i class="fas {{ $grossProfitTrendPct >= 0 ? 'fa-arrow-up' : 'fa-arrow-down' }}"></i> {{ abs($grossProfitTrendPct) }}%
+                    </span>
+                @else
+                    <span class="kpi-sub-text">This Month</span>
+                @endif
                 <span style="color:#ffffff;">Report →</span>
             </div>
         </div>
@@ -956,7 +971,13 @@
             </div>
             <div class="kpi-value">Rs {{ number_format($expensesThisMonth ?? 0, 0) }}</div>
             <div class="d-flex align-items-center justify-content-between mt-1" style="font-size:0.68rem; color:rgba(255,255,255,0.95); font-weight:700;">
-                <span class="kpi-trend down"><i class="fas fa-arrow-down"></i> 5.4%</span>
+                @if(!is_null($expensesTrendPct ?? null))
+                    <span class="kpi-trend {{ $expensesTrendPct <= 0 ? 'up' : 'down' }}">
+                        <i class="fas {{ $expensesTrendPct >= 0 ? 'fa-arrow-up' : 'fa-arrow-down' }}"></i> {{ abs($expensesTrendPct) }}%
+                    </span>
+                @else
+                    <span class="kpi-sub-text">This Month</span>
+                @endif
                 <span>Operating</span>
             </div>
         </div>
@@ -969,7 +990,13 @@
             </div>
             <div class="kpi-value">Rs {{ number_format($netProfitThisMonth ?? 0, 0) }}</div>
             <div class="d-flex align-items-center justify-content-between mt-1" style="font-size:0.68rem; color:rgba(255,255,255,0.95); font-weight:700;">
-                <span class="kpi-trend up"><i class="fas fa-arrow-up"></i> 28.7%</span>
+                @if(!is_null($netProfitTrendPct ?? null))
+                    <span class="kpi-trend {{ $netProfitTrendPct >= 0 ? 'up' : 'down' }}">
+                        <i class="fas {{ $netProfitTrendPct >= 0 ? 'fa-arrow-up' : 'fa-arrow-down' }}"></i> {{ abs($netProfitTrendPct) }}%
+                    </span>
+                @else
+                    <span class="kpi-sub-text">This Month</span>
+                @endif
                 <span style="color:#ffffff;">Report →</span>
             </div>
         </div>
@@ -987,6 +1014,64 @@
             </div>
         </div>
 
+    </div>
+
+    {{-- =============================================
+         3B. LIVE OPERATIONS: TRUCK VS WAREHOUSE & RECEIVING
+    ============================================= --}}
+    <div class="db-section-label"><i class="fas fa-truck-fast text-info"></i> Live Operations: Truck vs Warehouse & Receiving</div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0.9rem; margin-bottom: 1.5rem;">
+        <div class="panel" style="cursor:pointer; border-left: 4px solid #0284c7;" onclick="window.location.href='{{ route('truck-purchase.index') }}'">
+            <div class="panel-body-flex" style="padding: 0.95rem 1.05rem;">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span style="font-size:0.75rem; font-weight:700; text-transform:uppercase; color:var(--muted);">Trucks In Transit</span>
+                    <span class="badge bg-info bg-opacity-10 text-info">{{ number_format($inTransitTrucksCount ?? 0) }} Active</span>
+                </div>
+                <div style="font-size:1.25rem; font-weight:800; color:#0f172a;">Rs {{ number_format($inTransitTruckStockValue ?? 0, 0) }}</div>
+                <div style="font-size:0.75rem; color:var(--muted); margin-top:4px;">
+                    <strong>{{ number_format($inTransitTruckUnits ?? 0, 1) }}</strong> units unsold on trucks · View →
+                </div>
+            </div>
+        </div>
+
+        <div class="panel" style="cursor:pointer; border-left: 4px solid #10b981;" onclick="window.location.href='{{ route('truck-purchase.index') }}'">
+            <div class="panel-body-flex" style="padding: 0.95rem 1.05rem;">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span style="font-size:0.75rem; font-weight:700; text-transform:uppercase; color:var(--muted);">Truck vs Warehouse Sales</span>
+                    <span class="badge bg-success bg-opacity-10 text-success">Month</span>
+                </div>
+                <div style="font-size:1.05rem; font-weight:800; color:#059669;">Truck: Rs {{ number_format($truckSalesThisMonth ?? 0, 0) }}</div>
+                <div style="font-size:0.75rem; color:var(--muted); margin-top:4px;">
+                    Warehouse: <strong>Rs {{ number_format($warehouseSalesThisMonth ?? 0, 0) }}</strong> · Truck Profit: <strong class="text-success">Rs {{ number_format($truckProfitThisMonth ?? 0, 0) }}</strong>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel" style="cursor:pointer; border-left: 4px solid #f59e0b;" onclick="window.location.href='{{ route('direct-grn.index') }}'">
+            <div class="panel-body-flex" style="padding: 0.95rem 1.05rem;">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span style="font-size:0.75rem; font-weight:700; text-transform:uppercase; color:var(--muted);">Uninvoiced Receiving (GRNs)</span>
+                    <span class="badge {{ ($pendingGrnsCount ?? 0) > 0 ? 'bg-warning text-dark' : 'bg-success bg-opacity-10 text-success' }}">{{ ($pendingGrnsCount ?? 0) > 0 ? 'Pending Bill' : 'Clear' }}</span>
+                </div>
+                <div style="font-size:1.25rem; font-weight:800; color:#0f172a;">{{ number_format($pendingGrnsCount ?? 0) }} GRN(s)</div>
+                <div style="font-size:0.75rem; color:var(--muted); margin-top:4px;">
+                    Received stock awaiting purchase bill · Open GRNs →
+                </div>
+            </div>
+        </div>
+
+        <div class="panel" style="cursor:pointer; border-left: 4px solid #6366f1;" onclick="window.location.href='{{ route('reports.onhand') }}'">
+            <div class="panel-body-flex" style="padding: 0.95rem 1.05rem;">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span style="font-size:0.75rem; font-weight:700; text-transform:uppercase; color:var(--muted);">Warehouse Stock Value</span>
+                    <span class="badge bg-primary bg-opacity-10 text-primary">On-Hand</span>
+                </div>
+                <div style="font-size:1.25rem; font-weight:800; color:#0f172a;">Rs {{ number_format($warehouseStockValue ?? 0, 0) }}</div>
+                <div style="font-size:0.75rem; color:var(--muted); margin-top:4px;">
+                    Combined Stock (WH + Truck): <strong>Rs {{ number_format($totalStockValue ?? 0, 0) }}</strong> →
+                </div>
+            </div>
+        </div>
     </div>
 
     {{-- =============================================
@@ -1074,7 +1159,7 @@
                         <div>
                             <div class="biz-val">{{ number_format($customerscount) }}</div>
                             <div class="biz-lbl">Customers</div>
-                            <div class="biz-trend up">↑ 15.3%</div>
+                            <div class="biz-trend up">Registered</div>
                         </div>
                     </div>
                     <div class="biz-box">
@@ -1082,7 +1167,7 @@
                         <div>
                             <div class="biz-val">{{ number_format($vendorCount) }}</div>
                             <div class="biz-lbl">Suppliers</div>
-                            <div class="biz-trend up">↑ 10.6%</div>
+                            <div class="biz-trend up">Vendors</div>
                         </div>
                     </div>
                     <div class="biz-box">
@@ -1090,7 +1175,7 @@
                         <div>
                             <div class="biz-val">{{ number_format($productCount) }}</div>
                             <div class="biz-lbl">Products</div>
-                            <div class="biz-trend up">↑ 8.3%</div>
+                            <div class="biz-trend up">Active SKU</div>
                         </div>
                     </div>
                     <div class="biz-box">
@@ -1098,7 +1183,7 @@
                         <div>
                             <div class="biz-val">{{ number_format($employeeCount) }}</div>
                             <div class="biz-lbl">Employees</div>
-                            <div class="biz-trend up">↑ 5.2%</div>
+                            <div class="biz-trend up">Staff</div>
                         </div>
                     </div>
                 </div>
@@ -1257,7 +1342,13 @@
             <div>
                 <div class="spark-label">Total Sales</div>
                 <div class="spark-value">Rs {{ number_format($salesThisMonth, 0) }}</div>
-                <div class="spark-trend up">↑ 18.6% vs last month</div>
+                <div class="spark-trend {{ is_null($salesTrendPct ?? null) || ($salesTrendPct ?? 0) >= 0 ? 'up' : 'down' }}">
+                    @if(!is_null($salesTrendPct ?? null))
+                        {{ $salesTrendPct >= 0 ? '↑' : '↓' }} {{ abs($salesTrendPct) }}% vs last month
+                    @else
+                        7-day live trend
+                    @endif
+                </div>
             </div>
             <div class="spark-canvas-wrap"><canvas id="spkSales"></canvas></div>
         </div>
@@ -1266,7 +1357,13 @@
             <div>
                 <div class="spark-label">Total Purchases</div>
                 <div class="spark-value">Rs {{ number_format($purchasesThisMonth, 0) }}</div>
-                <div class="spark-trend up">↑ 12.3% vs last month</div>
+                <div class="spark-trend {{ is_null($purchasesTrendPct ?? null) || ($purchasesTrendPct ?? 0) >= 0 ? 'up' : 'down' }}">
+                    @if(!is_null($purchasesTrendPct ?? null))
+                        {{ $purchasesTrendPct >= 0 ? '↑' : '↓' }} {{ abs($purchasesTrendPct) }}% vs last month
+                    @else
+                        7-day live trend
+                    @endif
+                </div>
             </div>
             <div class="spark-canvas-wrap"><canvas id="spkPurchases"></canvas></div>
         </div>
@@ -1275,7 +1372,13 @@
             <div>
                 <div class="spark-label">Gross Profit</div>
                 <div class="spark-value">Rs {{ number_format($grossProfitThisMonth, 0) }}</div>
-                <div class="spark-trend up">↑ 22.5% vs last month</div>
+                <div class="spark-trend {{ is_null($grossProfitTrendPct ?? null) || ($grossProfitTrendPct ?? 0) >= 0 ? 'up' : 'down' }}">
+                    @if(!is_null($grossProfitTrendPct ?? null))
+                        {{ $grossProfitTrendPct >= 0 ? '↑' : '↓' }} {{ abs($grossProfitTrendPct) }}% vs last month
+                    @else
+                        7-day live trend
+                    @endif
+                </div>
             </div>
             <div class="spark-canvas-wrap"><canvas id="spkGross"></canvas></div>
         </div>
@@ -1284,7 +1387,13 @@
             <div>
                 <div class="spark-label">Net Profit</div>
                 <div class="spark-value">Rs {{ number_format($netProfitThisMonth, 0) }}</div>
-                <div class="spark-trend up">↑ 28.7% vs last month</div>
+                <div class="spark-trend {{ is_null($netProfitTrendPct ?? null) || ($netProfitTrendPct ?? 0) >= 0 ? 'up' : 'down' }}">
+                    @if(!is_null($netProfitTrendPct ?? null))
+                        {{ $netProfitTrendPct >= 0 ? '↑' : '↓' }} {{ abs($netProfitTrendPct) }}% vs last month
+                    @else
+                        7-day live trend
+                    @endif
+                </div>
             </div>
             <div class="spark-canvas-wrap"><canvas id="spkNet"></canvas></div>
         </div>
@@ -1522,10 +1631,16 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    sparkline('spkSales',     '#6366f1', [30,45,38,60,55,70,85]);
-    sparkline('spkPurchases', '#3b82f6', [40,35,50,42,60,55,65]);
-    sparkline('spkGross',     '#10b981', [20,35,30,45,42,55,62]);
-    sparkline('spkNet',       '#059669', [15,28,24,38,35,48,55]);
+    @php
+        $spSales = $sparkSalesData ?? [0, 0, 0, 0, 0, 0, 0];
+        $spPurchases = $sparkPurchasesData ?? [0, 0, 0, 0, 0, 0, 0];
+        $spGross = $sparkGrossData ?? [0, 0, 0, 0, 0, 0, 0];
+        $spNet = $sparkNetData ?? [0, 0, 0, 0, 0, 0, 0];
+    @endphp
+    sparkline('spkSales',     '#6366f1', @json($spSales));
+    sparkline('spkPurchases', '#3b82f6', @json($spPurchases));
+    sparkline('spkGross',     '#10b981', @json($spGross));
+    sparkline('spkNet',       '#059669', @json($spNet));
 
     // ── 6. LOW STOCK BAR CHART ─────────────────────────────
     const lsCtx = document.getElementById('chartLowStock');

@@ -10,6 +10,8 @@ use App\Models\WarehouseStock;
 use App\Models\StockMovement;
 use App\Models\VendorLedger;
 use App\Models\InvoiceSeries;
+use App\Models\Product;
+use App\Models\Account;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -320,7 +322,7 @@ class GoodsReceivingNoteController extends Controller
             $purchase->status_purchase = 'Approved';
             $purchase->save();
 
-            // Save Purchase Items
+            // Save Purchase Items & Sync Catalog Purchase Price
             foreach ($itemsData as $iData) {
                 PurchaseItem::create([
                     'purchase_id' => $purchase->id,
@@ -332,6 +334,10 @@ class GoodsReceivingNoteController extends Controller
                     'line_total' => $iData['line_total'],
                     'color' => $iData['color'],
                 ]);
+
+                if ((float) ($iData['price'] ?? 0) > 0 && !empty($iData['product_id'])) {
+                    Product::syncPurchasePriceById((int) $iData['product_id'], (float) $iData['price']);
+                }
             }
 
             // Mark GRN as Invoiced
@@ -354,6 +360,31 @@ class GoodsReceivingNoteController extends Controller
                     'opening_balance' => 0,
                     'created_at' => $invoiceDate . ' ' . now()->format('H:i:s'),
                 ]);
+            }
+
+            // Create Accounting Purchase Voucher & Record Payment (Journal Entries)
+            try {
+                $transactionService = app(\App\Services\TransactionService::class);
+                if (method_exists($transactionService, 'createPurchaseVoucher')) {
+                    $transactionService->createPurchaseVoucher($purchase);
+                }
+                if ($paidAmount > 0) {
+                    $payAccountId = $request->input('payment_account_id') ?: optional(Account::where('status', 1)->where(function ($q) {
+                        $q->where('type', 'like', '%cash%')
+                            ->orWhere('type', 'like', '%bank%')
+                            ->orWhere('title', 'like', '%cash%');
+                    })->orderBy('id')->first())->id;
+
+                    if ($payAccountId && method_exists($transactionService, 'createPaymentForPurchase')) {
+                        $transactionService->createPaymentForPurchase(
+                            $purchase,
+                            [$payAccountId],
+                            [$paidAmount]
+                        );
+                    }
+                }
+            } catch (\Throwable $e) {
+                \Log::warning('GRN Purchase Voucher Creation Notice: ' . $e->getMessage());
             }
 
             // Recalculate parent PO if all GRNs invoiced

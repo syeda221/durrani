@@ -361,16 +361,26 @@
                     </div>
                 </div>
 
-                {{-- Right inputs: Overall Disc, Paid, Net Bill, Submit --}}
-                <div class="d-flex flex-wrap align-items-center gap-3 ms-auto">
+                {{-- Right inputs: Overall Disc, Paid, Account, Net Bill, Submit --}}
+                <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">
                     <div class="d-flex align-items-center gap-1">
                         <label class="text-muted small mb-0 fw-semibold">Discount:</label>
-                        <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end font-monospace" id="inputSaleDiscount" name="discount" value="0.00" style="width: 90px; height: 35px; border: 1px solid #cbd5e1;">
+                        <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end font-monospace" id="inputSaleDiscount" name="discount" value="0.00" style="width: 85px; height: 35px; border: 1px solid #cbd5e1;">
                     </div>
                     <div class="d-flex align-items-center gap-1">
                         <label class="text-muted small mb-0 fw-semibold">Paid (وصول):</label>
-                        <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end fw-bold text-success font-monospace" id="inputSalePaid" name="paid_amount" value="0.00" placeholder="0.00" style="width: 100px; height: 35px; border: 1px solid #cbd5e1;">
+                        <input type="number" step="0.01" min="0" class="form-control form-control-sm text-end fw-bold text-success font-monospace" id="inputSalePaid" name="paid_amount" value="0.00" placeholder="0.00" style="width: 95px; height: 35px; border: 1px solid #cbd5e1;">
                     </div>
+                    @if(isset($cashAndBankAccounts) && $cashAndBankAccounts->count() > 0)
+                        <div class="d-flex align-items-center gap-1">
+                            <label class="text-muted small mb-0 fw-semibold">Account:</label>
+                            <select name="receipt_account_id" class="form-select form-select-sm" style="width: 145px; height: 35px; border: 1px solid #cbd5e1;">
+                                @foreach($cashAndBankAccounts as $acc)
+                                    <option value="{{ $acc->id }}">{{ $acc->title }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
                     <div class="border-start ps-3">
                         <div class="text-muted small text-uppercase fw-semibold" style="font-size: 0.72rem;">Net Bill (بل)</div>
                         <div class="fw-bold fs-4 text-success font-monospace" id="displayNetBill">Rs. 0.00</div>

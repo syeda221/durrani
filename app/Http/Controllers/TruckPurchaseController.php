@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Account;
 use App\Models\Customer;
 use App\Models\CustomerLedger;
 use App\Models\InvoiceSeries;
@@ -578,6 +579,8 @@ class TruckPurchaseController extends Controller
                                     'purchase_price' => $price,
                                     'vendor_id'      => $vendorId,
                                 ]);
+
+                            $this->syncProductPurchasePrice($productId, $price, $unit);
                         } else {
                             if ($isCompleted) {
                                 throw new \Exception("Completed/Unloaded truck mein naya product '{$product->item_name}' shamil nahi kiya ja sakta.");
@@ -595,6 +598,7 @@ class TruckPurchaseController extends Controller
                                 'remaining_qty'        => $qty,
                             ]);
                             $submittedTruckItemIds[] = $newTItem->id;
+                            $this->syncProductPurchasePrice($productId, $price, $unit);
                         }
                     }
 
@@ -804,6 +808,7 @@ class TruckPurchaseController extends Controller
                 'remaining_qty'        => $qty,
             ]);
             $truckItemIds[] = $tItem->id;
+            $this->syncProductPurchasePrice($productId, $price, $unit);
         }
 
         $netAmount = max(0, $subtotal - $vendorDiscount + $freightShare);
@@ -957,6 +962,14 @@ class TruckPurchaseController extends Controller
     }
 
     /**
+     * Keep product catalog purchase cost & base variant cost in sync with truck purchases/unloads
+     */
+    private function syncProductPurchasePrice(int $productId, float $price, string $unit = 'Pcs'): void
+    {
+        Product::syncPurchasePriceById($productId, $price, $unit);
+    }
+
+    /**
      * Display a specific Truck Consignment Summary & Live Balance Sheet
      */
     public function show($id)
@@ -1004,7 +1017,11 @@ class TruckPurchaseController extends Controller
                 ->with('error', 'All items on this truck have already been sold or unloaded.');
         }
 
-        return view('admin_panel.purchase.truck.create_sale', compact('consignment', 'customers', 'availableItems'));
+        $cashAndBankAccounts = Account::whereHas('head', function ($q) {
+            $q->whereIn('name', ['Cash', 'Bank']);
+        })->where('status', 1)->orderBy('id')->get();
+
+        return view('admin_panel.purchase.truck.create_sale', compact('consignment', 'customers', 'availableItems', 'cashAndBankAccounts'));
     }
 
     /**
@@ -1029,9 +1046,10 @@ class TruckPurchaseController extends Controller
         $request->merge(['items' => $validItems]);
 
         $request->validate([
-            'customer_id' => 'required|exists:customers,id',
-            'sale_date'   => 'required|date',
-            'items'       => 'required|array|min:1',
+            'customer_id'        => 'required|exists:customers,id',
+            'sale_date'          => 'required|date',
+            'receipt_account_id' => 'nullable|exists:accounts,id',
+            'items'              => 'required|array|min:1',
             'items.*.truck_consignment_item_id' => 'required|exists:truck_consignment_items,id',
             'items.*.qty'                       => 'required|numeric|min:0.001',
             'items.*.price'                     => 'required|numeric|min:0',
@@ -1074,6 +1092,7 @@ class TruckPurchaseController extends Controller
                 $sale->total_bill_amount    = 0;
                 $sale->total_net            = 0;
                 $sale->cash                 = $paidAmount;
+                $sale->change               = 0;
                 $sale->shipping_charges     = $shipping;
                 $sale->total_extradiscount  = $discount;
                 if (\Illuminate\Support\Facades\Schema::hasColumn('sales', 'comment')) {
@@ -1104,7 +1123,7 @@ class TruckPurchaseController extends Controller
                         throw new \Exception("Cannot sell {$sellQty} of {$truckItem->product->item_name}. Only {$truckItem->remaining_qty} remaining in truck.");
                     }
 
-                    $lineTotal = ($sellQty * $sellPrice) - $lineDisc;
+                    $lineTotal = max(0, ($sellQty * $sellPrice) - $lineDisc);
                     $subtotal += $lineTotal;
                     $totalPieces += $sellQty;
                     $itemsCount++;
@@ -1150,28 +1169,71 @@ class TruckPurchaseController extends Controller
                 $totalNet = max(0, $subtotal - $discount + $shipping);
 
                 $sale->update([
-                    'total_items'       => $itemsCount,
+                    'total_items'       => $totalPieces,
                     'total_bill_amount' => $subtotal,
                     'total_net'         => $totalNet,
                 ]);
 
-                // Update Customer Ledger
+                // 1. Legacy Customer Ledger (Invoice Debit)
                 $lastLedger = CustomerLedger::where('customer_id', $customerId)->latest('id')->first();
                 $prevBal = $lastLedger ? (float)$lastLedger->closing_balance : (float)($customer->previous_balance ?? 0);
-                $newBal = $prevBal + $totalNet - $paidAmount;
+                $balAfterInvoice = $prevBal + $totalNet;
 
                 CustomerLedger::create([
                     'customer_id'      => $customerId,
                     'admin_or_user_id' => Auth::id() ?? 1,
                     'description'      => "Sale Invoice #{$invoiceNo} via Truck #{$consignment->truck_no}",
                     'previous_balance' => $prevBal,
-                    'closing_balance'  => $newBal,
+                    'closing_balance'  => $balAfterInvoice,
                     'opening_balance'  => 0,
                 ]);
 
                 if ($customer) {
-                    $customer->previous_balance = $newBal;
+                    $customer->previous_balance = $balAfterInvoice;
                     $customer->save();
+                }
+
+                // 2. General Ledger (Sale Voucher + Receipt Voucher for Cash/Bank & Receivables)
+                try {
+                    $balanceService = app(BalanceService::class);
+                    $transactionService = app(TransactionService::class);
+                    $saleDateStr = \Carbon\Carbon::parse($saleDate)->format('Y-m-d');
+
+                    if ($customer && $totalNet > 0) {
+                        $balanceService->createSaleVoucher(
+                            $customer,
+                            $totalNet,
+                            (string) $invoiceNo,
+                            $saleDateStr
+                        );
+                    }
+
+                    if ($paidAmount > 0) {
+                        $receiptAccountId = $request->input('receipt_account_id') ?: $balanceService->getCashAccountId();
+                        $voucherNo = $transactionService->createReceiptFromSale(
+                            $sale,
+                            [$receiptAccountId],
+                            [$paidAmount]
+                        );
+                        // Fallback if receipt voucher creation returned nothing
+                        if (empty($voucherNo)) {
+                            $newBal = $balAfterInvoice - $paidAmount;
+                            CustomerLedger::create([
+                                'customer_id'      => $customerId,
+                                'admin_or_user_id' => Auth::id() ?? 1,
+                                'description'      => "Cash Received for Truck Sale #{$invoiceNo}",
+                                'previous_balance' => $balAfterInvoice,
+                                'closing_balance'  => $newBal,
+                                'opening_balance'  => 0,
+                            ]);
+                            if ($customer) {
+                                $customer->previous_balance = $newBal;
+                                $customer->save();
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    Log::error("Truck Sale Accounting Error: " . $e->getMessage());
                 }
 
                 return $sale;
@@ -1222,9 +1284,13 @@ class TruckPurchaseController extends Controller
                     if ($remaining > 0) {
                         $product = $item->product;
                         $ppb = ($product && $product->pieces_per_box > 0) ? (float) $product->pieces_per_box : 1.0;
-                        $u = strtolower($item->unit ?? '');
+                        $u = strtolower(trim($item->unit ?? ''));
 
-                        if ($u === 'carton' || $u === 'ctn' || $u === 'box' || ($product && ($product->size_mode === 'by_cartons' || $product->size_mode === 'by_box'))) {
+                        if (in_array($u, ['in', 'inch', 'inches'])) {
+                            $basePieces = $remaining / 12.0;
+                        } elseif (in_array($u, ['gm', 'g', 'gram', 'grams', 'mm'])) {
+                            $basePieces = $remaining / 1000.0;
+                        } elseif (in_array($u, ['carton', 'ctn', 'box']) || ($product && ($product->size_mode === 'by_cartons' || $product->size_mode === 'by_box') && !in_array($u, ['pcs', 'pc', 'piece', 'pieces']))) {
                             [$b, $l] = self::parseCartonQty($remaining);
                             $basePieces = ($b * $ppb) + $l;
                         } else {
@@ -1233,6 +1299,7 @@ class TruckPurchaseController extends Controller
 
                         // Add remaining to target warehouse stock
                         $this->upsertStocks($item->product_id, +$basePieces, $warehouseId);
+                        $this->syncProductPurchasePrice((int) $item->product_id, (float) $item->purchase_price, $item->unit ?: 'Pcs');
 
                         // Stock Movement record
                         $movRows[] = [

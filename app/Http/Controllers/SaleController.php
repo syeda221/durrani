@@ -18,6 +18,7 @@ use App\Models\WarehouseStock;
 use App\Models\StockMovement;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class SaleController extends Controller
@@ -1836,6 +1837,60 @@ class SaleController extends Controller
                         'payment_amount' => $manualPaymentAmount,
                         'account_id' => $manualAccountId,
                     ];
+                } elseif (!$isSet && isset($product)) {
+                    $variantPurch = (float) ($liveVariant['purch_price'] ?? ($vData['purch_price'] ?? 0));
+                    $itemPurchPrice = 0.0;
+
+                    if ($variantPurch > 0) {
+                        if (in_array($product->size_mode, ['by_kg', 'by_meter', 'by_feet'])) {
+                            $varConv = (float) ($liveVariant['conv_factor'] ?? ($vData['conv_factor'] ?? 1));
+                            $itemPurchPrice = ($varConv > 0) ? ($variantPurch / $varConv) : $variantPurch;
+                        } else {
+                            $itemPurchPrice = $variantPurch;
+                        }
+                    } elseif ($product->size_mode === 'by_size') {
+                        $itemPurchPrice = (float) ($product->pieces_per_m2 ?? 0) * (float) ($product->purchase_price_per_m2 ?? 0);
+                        if ($itemPurchPrice <= 0) {
+                            $itemPurchPrice = (float) ($product->purchase_price_per_piece ?? 0);
+                        }
+                    } else {
+                        $itemPurchPrice = (float) ($product->purchase_price_per_piece ?? 0);
+                    }
+
+                    if ($itemPurchPrice <= 0 && (float) ($product->purchase_price_per_box ?? 0) > 0 && $ppb > 0) {
+                        $itemPurchPrice = (float) $product->purchase_price_per_box / $ppb;
+                    }
+
+                    if ($itemPurchPrice <= 0 && Schema::hasTable('truck_consignment_items')) {
+                        $lastTruckItem = \App\Models\TruckConsignmentItem::where('product_id', $product->id)
+                            ->where('purchase_price', '>', 0)
+                            ->orderByDesc('id')
+                            ->first();
+                        if ($lastTruckItem) {
+                            $tu = strtolower(trim($lastTruckItem->unit ?? ''));
+                            $isTruckCarton = in_array($tu, ['carton', 'ctn', 'box', 'pack', 'dozen', 'dzn', 'bundle', 'roll']);
+                            $itemPurchPrice = $isTruckCarton && $ppb > 1
+                                ? ((float) $lastTruckItem->purchase_price / $ppb)
+                                : (float) $lastTruckItem->purchase_price;
+                        }
+                    }
+
+                    if ($itemPurchPrice <= 0) {
+                        $lastPurchItem = \App\Models\PurchaseItem::where('product_id', $product->id)
+                            ->where('price', '>', 0)
+                            ->orderByDesc('id')
+                            ->first();
+                        if ($lastPurchItem) {
+                            $pu = strtolower(trim($lastPurchItem->unit ?? ''));
+                            $isPurchCarton = in_array($pu, ['carton', 'ctn', 'box', 'pack', 'dozen', 'dzn', 'bundle', 'roll'])
+                                || (in_array($product->size_mode, ['by_cartons', 'by_box']) && !in_array($pu, ['pcs', 'pc', 'piece', 'pieces']));
+                            $itemPurchPrice = $isPurchCarton && $ppb > 1
+                                ? ((float) $lastPurchItem->price / $ppb)
+                                : (float) $lastPurchItem->price;
+                        }
+                    }
+
+                    $saleItem->purchase_price = round(max(0, $itemPurchPrice), 4);
                 }
 
                 $saleItem->save();
@@ -3636,6 +3691,19 @@ class SaleController extends Controller
                                         'created_at' => $now,
                                         'updated_at' => $now,
                                     ];
+                                }
+                            }
+                            continue;
+                        }
+
+                        if (!empty($it->truck_consignment_item_id)) {
+                            if (Schema::hasTable('truck_consignment_items')) {
+                                $tItem = \App\Models\TruckConsignmentItem::with('consignment')->find($it->truck_consignment_item_id);
+                                if ($tItem && optional($tItem->consignment)->status !== 'completed') {
+                                    $soldRestore = (float) ($it->qty > 0 ? $it->qty : ($it->total_pieces ?: 0));
+                                    $tItem->sold_qty = max(0, (float) $tItem->sold_qty - $soldRestore);
+                                    $tItem->remaining_qty = max(0, (float) $tItem->loaded_qty - (float) $tItem->sold_qty - (float) $tItem->unloaded_qty);
+                                    $tItem->save();
                                 }
                             }
                             continue;
