@@ -29,6 +29,27 @@
         .table-ledger td {
             vertical-align: middle;
         }
+
+        .ledger-balance-link {
+            color: inherit;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 6px;
+            border-radius: 5px;
+            border-bottom: 1px dashed #0d6efd;
+        }
+
+        .ledger-balance-link:hover {
+            color: #0d6efd;
+            background-color: #eef4ff;
+        }
+
+        .ledger-balance-link i {
+            font-size: 0.75rem;
+            opacity: 0.65;
+        }
     </style>
 
     <div class="main-content">
@@ -111,37 +132,29 @@
                                             $credit = $entry->credit ?? 0;
                                             $runningBalance = $runningBalance + $debit - $credit;
 
-                                            $voucherNo = '-';
-                                            if ($entry->source && $entry->source->voucher_no) {
-                                                $voucherNo = $entry->source->voucher_no;
-                                            } elseif ($entry->source && $entry->source->invoice_no) {
-                                                $voucherNo = $entry->source->invoice_no;
-                                            }
+                                            $voucherNo = $entry->display_voucher_no ?? '-';
 
-                                            // Resolve party name and type
-                                            $partyName = '';
-                                            $partyType = '';
-                                            $partyBadgeClass = 'bg-secondary';
-                                            if ($entry->party) {
-                                                if ($entry->party_type === 'App\\Models\\Customer') {
-                                                    $partyName = $entry->party->customer_name ?? 'Unknown';
-                                                    $partyType = 'Customer';
-                                                    $partyBadgeClass = 'bg-primary';
-                                                } elseif ($entry->party_type === 'App\\Models\\Vendor') {
-                                                    $partyName = $entry->party->name ?? 'Unknown';
-                                                    $partyType = 'Vendor';
-                                                    $partyBadgeClass = 'bg-warning text-dark';
-                                                } else {
-                                                    $partyName = $entry->party->title ?? $entry->party->name ?? 'Account';
-                                                    $partyType = 'Account';
-                                                    $partyBadgeClass = 'bg-info text-dark';
-                                                }
-                                            }
+                                            // Party resolved in controller (includes fallback to the source voucher)
+                                            $partyName = $entry->display_party_name ?? '';
+                                            $partyType = $entry->display_party_type ?? '';
+                                            $partyBadgeClass = $entry->display_party_badge ?? 'bg-secondary';
+
+                                            // Link to the invoice / voucher that created this entry
+                                            $documentUrl = $entry->document_url ?? null;
+                                            $documentLabel = $entry->document_label ?? 'View Document';
                                         @endphp
                                         <tr>
                                             <td class="text-center">{{ $entry->entry_date->format('d/m/Y') }}</td>
                                             <td class="text-center">
-                                                <span class="badge bg-light text-dark border">{{ $voucherNo }}</span>
+                                                @if ($documentUrl)
+                                                    <a href="{{ $documentUrl }}" target="_blank" rel="noopener"
+                                                        class="badge bg-light text-dark border text-decoration-none"
+                                                        title="{{ $documentLabel }}">
+                                                        {{ $voucherNo }} <i class="bi bi-box-arrow-up-right"></i>
+                                                    </a>
+                                                @else
+                                                    <span class="badge bg-light text-dark border">{{ $voucherNo }}</span>
+                                                @endif
                                             </td>
                                             <td>{{ $entry->description }}</td>
                                             <td>
@@ -157,8 +170,18 @@
                                             <td class="text-end text-danger">
                                                 {{ $credit > 0 ? number_format($credit, 2) : '-' }}</td>
                                             <td class="text-end fw-bold">
-                                                {{ number_format(abs($runningBalance), 2) }}
-                                                <small class="text-muted">{{ $runningBalance >= 0 ? 'Dr' : 'Cr' }}</small>
+                                                @if ($documentUrl)
+                                                    <a href="{{ $documentUrl }}" target="_blank" rel="noopener"
+                                                        class="ledger-balance-link"
+                                                        title="{{ $documentLabel }} — click to view">
+                                                        {{ number_format(abs($runningBalance), 2) }}
+                                                        <small class="text-muted">{{ $runningBalance >= 0 ? 'Dr' : 'Cr' }}</small>
+                                                        <i class="bi bi-box-arrow-up-right"></i>
+                                                    </a>
+                                                @else
+                                                    {{ number_format(abs($runningBalance), 2) }}
+                                                    <small class="text-muted">{{ $runningBalance >= 0 ? 'Dr' : 'Cr' }}</small>
+                                                @endif
                                             </td>
                                         </tr>
                                     @endforeach
